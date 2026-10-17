@@ -145,6 +145,69 @@ func TestModeChannelQueryReturnsChannelMode(t *testing.T) {
 	}
 }
 
+func TestNamesListsRequestedChannels(t *testing.T) {
+	server := NewServer()
+	server.Name = "hamirc"
+	var out bytes.Buffer
+	requester := NewUser("Maple", &out)
+
+	channel := server.Channel("#HamIRC")
+	channel.Users[nickKey("Cedar")] = NewUser("Cedar", &bytes.Buffer{})
+	channel.Users[nickKey("Birch")] = NewUser("Birch", &bytes.Buffer{})
+
+	if quit := server.handleCommand(requester, "NAMES #hamirc,#missing"); quit {
+		t.Fatal("NAMES caused quit")
+	}
+	want := "" +
+		":hamirc 353 Maple = #HamIRC :Birch Cedar\r\n" +
+		":hamirc 366 Maple #HamIRC :End of /NAMES list\r\n" +
+		":hamirc 366 Maple #missing :End of /NAMES list\r\n"
+	if out.String() != want {
+		t.Fatalf("NAMES reply = %q, want %q", out.String(), want)
+	}
+}
+
+func TestNamesOnEmptyServerEndsResponse(t *testing.T) {
+	server := NewServer()
+	server.Name = "hamirc"
+	var out bytes.Buffer
+	requester := NewUser("Maple", &out)
+
+	if quit := server.handleCommand(requester, "NAMES"); quit {
+		t.Fatal("NAMES caused quit")
+	}
+	want := ":hamirc 366 Maple * :End of /NAMES list\r\n"
+	if out.String() != want {
+		t.Fatalf("NAMES reply = %q, want %q", out.String(), want)
+	}
+}
+
+func TestNamesWithoutTargetsListsChannelsAndUnchanneledUsers(t *testing.T) {
+	server := NewServer()
+	server.Name = "hamirc"
+	var out bytes.Buffer
+	requester := NewUser("Maple", &out)
+	server.Users[nickKey(requester.Nick)] = requester
+	unchanneled := NewUser("Aspen", &bytes.Buffer{})
+	server.Users[nickKey(unchanneled.Nick)] = unchanneled
+
+	channel := server.Channel("#trees")
+	channel.Users[nickKey(requester.Nick)] = requester
+	channel.Users[nickKey("Birch")] = NewUser("Birch", &bytes.Buffer{})
+
+	if quit := names(server, requester, []string{"NAMES"}); quit {
+		t.Fatal("NAMES caused quit")
+	}
+	want := "" +
+		":hamirc 353 Maple = #trees :Birch Maple\r\n" +
+		":hamirc 366 Maple #trees :End of /NAMES list\r\n" +
+		":hamirc 353 Maple = * :Aspen\r\n" +
+		":hamirc 366 Maple * :End of /NAMES list\r\n"
+	if out.String() != want {
+		t.Fatalf("NAMES reply = %q, want %q", out.String(), want)
+	}
+}
+
 func TestNickChangeBroadcastsToChannelMembers(t *testing.T) {
 	server := NewServer()
 	server.Name = "hamirc"

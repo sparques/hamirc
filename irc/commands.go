@@ -15,6 +15,7 @@ var cmdSet = map[string]serverCommand{
 	"LIST":     list,
 	"MODE":     mode,
 	"MOTD":     motd,
+	"NAMES":    names,
 	"NICK":     nick,
 	"NOTICE":   notice,
 	"PART":     part,
@@ -164,6 +165,16 @@ func whois(s *Server, user *User, args []string) (quit bool) {
 func list(s *Server, user *User, args []string) (quit bool) {
 	// no need to support the arguments to list, right?
 	s.listChannels(user)
+	return
+}
+
+func names(s *Server, user *User, args []string) (quit bool) {
+	if len(args) == 1 {
+		s.listNames(user, nil)
+		return
+	}
+
+	s.listNames(user, strings.Split(args[1], ","))
 	return
 }
 

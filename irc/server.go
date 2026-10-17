@@ -808,10 +808,8 @@ func (s *Server) joinChannel(user *User, channelName string) {
 	channel.Users[nickKey(user.Nick)] = user
 
 	recipients := make([]*User, 0, len(channel.Users))
-	names := make([]string, 0, len(channel.Users))
 	for _, u := range channel.Users {
 		recipients = append(recipients, u)
-		names = append(names, u.Nick)
 	}
 	topic := channel.Topic
 	s.Unlock()
@@ -827,9 +825,80 @@ func (s *Server) joinChannel(user *User, channelName string) {
 		s.reply(user, RPL_TOPIC, user.Nick, channelName, topic)
 	}
 
-	// one Write per line so concurrent writers can't splice into it
-	fmt.Fprintf(user, ":%s 353 %s = %s :%s\r\n", s.Name, user.Nick, channelName, strings.Join(names, " "))
-	s.reply(user, RPL_ENDOFNAMES, user.Nick, channelName, "End of /NAMES list")
+	s.listNames(user, []string{channelName})
+}
+
+type namesReply struct {
+	channel string
+	nicks   []string
+}
+
+func (s *Server) listNames(user *User, requestedChannels []string) {
+	s.Lock()
+
+	var replies []namesReply
+	if requestedChannels != nil {
+		replies = make([]namesReply, 0, len(requestedChannels))
+		for _, requestedChannel := range requestedChannels {
+			if requestedChannel == "" {
+				continue
+			}
+			channelName := requestedChannel
+			var nicks []string
+			if channel := s.Channels[channelKey(requestedChannel)]; channel != nil {
+				channelName = channel.Name
+				nicks = channelNicks(channel)
+			}
+			replies = append(replies, namesReply{channel: channelName, nicks: nicks})
+		}
+	} else {
+		channels := make([]*Channel, 0, len(s.Channels))
+		channelUsers := make(map[string]struct{})
+		for _, channel := range s.Channels {
+			channels = append(channels, channel)
+			for _, channelUser := range channel.Users {
+				channelUsers[nickKey(channelUser.Nick)] = struct{}{}
+			}
+		}
+		slices.SortFunc(channels, func(a, b *Channel) int {
+			return strings.Compare(channelKey(a.Name), channelKey(b.Name))
+		})
+		for _, channel := range channels {
+			replies = append(replies, namesReply{channel: channel.Name, nicks: channelNicks(channel)})
+		}
+
+		var unchanneled []string
+		for _, serverUser := range s.Users {
+			if _, ok := channelUsers[nickKey(serverUser.Nick)]; !ok {
+				unchanneled = append(unchanneled, serverUser.Nick)
+			}
+		}
+		if len(unchanneled) > 0 {
+			slices.Sort(unchanneled)
+			replies = append(replies, namesReply{channel: "*", nicks: unchanneled})
+		}
+		if len(replies) == 0 {
+			replies = append(replies, namesReply{channel: "*"})
+		}
+	}
+
+	s.Unlock()
+
+	for _, reply := range replies {
+		if len(reply.nicks) > 0 {
+			s.reply(user, RPL_NAMREPLY, user.Nick, "=", reply.channel, strings.Join(reply.nicks, " "))
+		}
+		s.reply(user, RPL_ENDOFNAMES, user.Nick, reply.channel, "End of /NAMES list")
+	}
+}
+
+func channelNicks(channel *Channel) []string {
+	nicks := make([]string, 0, len(channel.Users))
+	for _, channelUser := range channel.Users {
+		nicks = append(nicks, channelUser.Nick)
+	}
+	slices.Sort(nicks)
+	return nicks
 }
 
 func (s *Server) partChannel(user *User, channelName, reason string) bool {
